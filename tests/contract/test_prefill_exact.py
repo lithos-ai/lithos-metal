@@ -57,6 +57,16 @@ def test_prefix_cache_boundaries_make_one_token_chunks_too():
         assert passes() == expected and list(graphs) == [max(expected)]
 
 
+
+def test_a_checkpoint_in_the_last_decoder_pass_replaces_the_decoder_split():
+    # The end of the final message sits a few generation-prompt tokens before p.
+    for checkpoints, expected in (([993], [512, 481, 7]), ([800, 993], [512, 288, 193, 7])):
+        session, graphs, passes = fake_session()
+        session.prefix_cache = SimpleNamespace(match=lambda ids: None, min_tokens=128, save=Mock(), restore=Mock())
+        session.generate(list(range(1000)), 1, cache_prefix_tokens=checkpoints)
+        assert passes() == expected and list(graphs) == [512]
+        assert [len(call.args[0]) for call in session.prefix_cache.save.call_args_list] == checkpoints
+
 @pytest.mark.parametrize('chunk,exact,expected', [(512, False, [8] * 17 + [1]), (128, True, [128, 1, 8]), (128, False, [128, 1, 8])])
 def test_other_modes_are_unchanged(chunk, exact, expected):
     session, graphs, passes = fake_session(chunk=chunk, exact=exact)

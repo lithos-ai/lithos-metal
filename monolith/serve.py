@@ -349,9 +349,12 @@ class Backend:
                 if messages:
                     # Keep earlier text blocks of the final message (agent
                     # project context), omitting its last block (the question).
+                    # The whole conversation, before the generation prompt, is
+                    # where an agent's next request (reply + tool result)
+                    # diverges; without it each turn re-prefills the previous.
                     # Exact token comparison handles template/BPE boundaries.
                     probes = []
-                    for mode in ('message', True):
+                    for mode in ('message', True, False):
                         prefix_messages, _ = request.template_inputs(cache_prefix=mode)
                         if prefix_messages in probes:
                             continue
@@ -367,7 +370,7 @@ class Backend:
                             if a != b:
                                 break
                             count += 1
-                        if count:
+                        if 0 < count < len(ids):
                             stable.add(count)
                 # Keep the system/tool checkpoint as a fallback if the project
                 # text changes after a tool edits a file or git status changes.

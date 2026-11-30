@@ -326,6 +326,34 @@ def test_valid_chat_survives_a_template_that_rejects_empty_cache_probe(monkeypat
     assert observed == [0]
 
 
+
+def test_cache_probe_checkpoints_the_end_of_the_conversation_for_the_next_agent_turn(monkeypatch):
+    from monolith import generate
+    observed = []
+    def template(messages, add_generation_prompt=False, **kwargs):
+        ids = [len(m['content']) + 10 * i for i, m in enumerate(messages)]
+        return ids + [7, 7] if add_generation_prompt else ids
+    def run(ids, n, **kwargs):
+        observed.append(kwargs['cache_prefix_tokens'])
+        return SimpleNamespace(tokens=[4])
+    backend = Backend.__new__(Backend)
+    backend.model_dir, backend.pack_dir, backend.max_context = 'model', 'pack', 1024
+    backend.prefill_chunk_size = 128
+    backend.session, backend.sampling = None, None
+    backend.tokenizer = SimpleNamespace(apply_chat_template=template, decode=lambda *a, **kw: 'Hello')
+    monkeypatch.setattr(generate, 'load_session', lambda *a, **kw:
+                        SimpleNamespace(eos=99, generate=run, prefix_cache=object()))
+    request = ChatRequest(model='local', tools=[TOOL], messages=[
+        {'role': 'system', 'content': 'Be useful'},
+        {'role': 'user', 'content': 'Read it'},
+        {'role': 'assistant', 'content': '', 'tool_calls': [{'id': 'c1', 'type': 'function',
+            'function': {'name': 'read_file', 'arguments': '{}'}}]},
+        {'role': 'tool', 'tool_call_id': 'c1', 'content': 'A large file'}])
+    assert backend.complete(request)[0] == 'Hello'
+    # Before the tool result (where this request diverged from the last one), and
+    # after it (where the next request, with this reply and its result, diverges).
+    assert observed == [[3, 4]]
+
 def test_context_switch_keeps_programs_but_releases_inactive_gpu_buffers(monkeypatch):
     from monolith import generate
     from unittest.mock import Mock

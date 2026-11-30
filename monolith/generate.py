@@ -506,10 +506,6 @@ class Session:
         # exactly, including GDN recurrence and DSpark's injected-context KV.
         boundaries = {p}
         checkpoints = set()
-        if can_ingest and not resident_prefill:
-            # Move to the compact decoder before the first output token. The
-            # potentially expensive layout transition must not interrupt SSE.
-            boundaries.add(max(offset, p - self.decode_t_max))
         if cache is not None:
             # A reusable message prefix is enough for short tails. Copying a
             # second multi-GB checkpoint just before sampling costs more than
@@ -518,6 +514,15 @@ class Session:
             candidates = [n for n in candidates if 0 < n < p] or [p - 1]
             checkpoints.update(n for n in candidates if offset < n < p and n >= cache.min_tokens)
             boundaries.update(checkpoints)
+        if can_ingest and not resident_prefill:
+            # Move to the compact decoder before the first output token. The
+            # potentially expensive layout transition must not interrupt SSE.
+            # A checkpoint inside the last decoder pass (the end of the final
+            # message, before the generation prompt) already leaves a tail that
+            # fits it; a second split there would make a one-token chunk.
+            transition = max(offset, p - self.decode_t_max)
+            if not any(transition < n < p for n in checkpoints):
+                boundaries.add(transition)
         def split(rows):
             chunks, begin = [], offset
             for end in sorted(boundaries):
